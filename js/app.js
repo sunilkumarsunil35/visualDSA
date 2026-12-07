@@ -5,6 +5,9 @@
   const main = $('#main'), nav = $('#chapters');
   const cache = {};
   let cur = null, stepIdx = 0, timer = null;
+  const LANGS = [['pseudo', 'Pseudocode'], ['java', 'Java'], ['python', 'Python']];
+  let lang = 'pseudo';
+  try { const l = localStorage.getItem('vdsa-lang'); if (LANGS.some(([k]) => k === l)) lang = l; } catch (e) { }
 
   const store = {
     get() { try { return JSON.parse(localStorage.getItem('vdsa-progress') || '{}'); } catch (e) { return {}; } },
@@ -95,7 +98,13 @@
           </section>
           <aside class="side">
             <div class="explain" id="explain"></div>
-            <div class="code"><div class="codeh">Pseudocode</div><pre id="code"></pre></div>
+            <div class="code">
+              <div class="codetabs" role="tablist" aria-label="Code language">
+                ${LANGS.map(([k, name]) => `<button role="tab" data-lang="${k}" aria-selected="${k === lang}" class="${k === lang ? 'on' : ''}">${name}</button>`).join('')}
+                <button class="copy" id="copyBtn" title="Copy code">Copy</button>
+              </div>
+              <pre id="code"></pre>
+            </div>
             <div class="cx"><span>Time <b>${lesson.time || '—'}</b></span><span>Space <b>${lesson.space || '—'}</b></span></div>
             <div class="lnav">
               ${idx > 0 ? `<a href="?lesson=${L[idx - 1].slug}&step=1" data-slug="${L[idx - 1].slug}">← ${L[idx - 1].title}</a>` : '<span></span>'}
@@ -108,6 +117,18 @@
     $('#nextBtn').onclick = () => go(1);
     $('#playBtn').onclick = () => (timer ? stop() : play());
     $('#timeline').onclick = e => { const b = e.target.closest('button'); if (b) { stop(); stepIdx = +b.dataset.i; showStep(); } };
+    document.querySelectorAll('.codetabs [data-lang]').forEach(b => {
+      b.onclick = () => {
+        lang = b.dataset.lang; try { localStorage.setItem('vdsa-lang', lang); } catch (e) { }
+        document.querySelectorAll('.codetabs [data-lang]').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-selected', x === b); });
+        renderCode();
+      };
+    });
+    $('#copyBtn').onclick = () => {
+      const txt = codeText();
+      const done = () => { $('#copyBtn').textContent = 'Copied'; setTimeout(() => { const c = $('#copyBtn'); if (c) c.textContent = 'Copy'; }, 1200); };
+      if (navigator.clipboard) navigator.clipboard.writeText(txt).then(done, () => { }); else done();
+    };
     main.scrollTop = 0;
   }
 
@@ -123,14 +144,57 @@
       <div class="ebtns"><button class="btn" id="backB" ${stepIdx === 0 ? 'disabled' : ''}>← Back</button><button class="btn primary" id="fwdB">${nextT}</button></div>`;
     $('#backB').onclick = () => go(-1);
     $('#fwdB').onclick = () => { if (last) { const nx = L[L.indexOf(cur) + 1]; if (nx) openLesson(nx.slug, 1, true); } else go(1); };
-    const hl = new Set([].concat(s.line || []));
-    $('#code').innerHTML = (cur.code || []).map((ln, i) => `<span class="${hl.has(i + 1) ? 'hot' : ''}"><i>${i + 1}</i>${ln.replace(/&/g, '&amp;').replace(/</g, '&lt;') || ' '}</span>`).join('');
+    renderCode();
     $('#stepNo').textContent = `${stepIdx + 1} / ${steps.length}`;
     document.querySelectorAll('#timeline button').forEach((b, i) => { b.classList.toggle('on', i === stepIdx); b.classList.toggle('past', i < stepIdx); });
     const on = document.querySelector('#timeline button.on'); if (on) on.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
     if (last && !progress[cur.slug]) { progress[cur.slug] = 1; store.set(progress); renderNav($('#search').value); }
     const url = `?lesson=${cur.slug}&step=${stepIdx + 1}`;
     if (push) history.pushState(null, '', url); else history.replaceState(null, '', url);
+  }
+
+  /* ---------- code panel: Pseudocode / Java / Python tabs ---------- */
+  function codeText() {
+    if (lang === 'pseudo') return (cur.code || []).join('\n');
+    const c = (window.CODE || {})[cur.slug];
+    return c ? c[lang] : '';
+  }
+  const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const KW = {
+    java: new Set('public private protected static final abstract class record interface enum new return if else for while do break continue switch case default int long double float short byte boolean char void true false null this super import package throw throws try catch finally extends implements var instanceof'.split(' ')),
+    python: new Set('def return if elif else for while in not and or is None True False class import from as lambda yield with pass break continue raise try except finally global nonlocal assert del'.split(' '))
+  };
+  function highlight(line, lg) {
+    const re = lg === 'python'
+      ? /(#.*$)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(\b\d[\d_.]*\b)|(@\w+)|([A-Za-z_]\w*)/g
+      : /(\/\/.*$)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(\b\d[\d_.]*[Ll]?\b)|(@\w+)|([A-Za-z_]\w*)/g;
+    let out = '', last = 0, m;
+    while ((m = re.exec(line))) {
+      out += esc(line.slice(last, m.index)); last = m.index + m[0].length;
+      const t = esc(m[0]);
+      if (m[1]) out += `<em class="tc">${t}</em>`;
+      else if (m[2]) out += `<em class="ts">${t}</em>`;
+      else if (m[3]) out += `<em class="tn">${t}</em>`;
+      else if (m[4]) out += `<em class="ta">${t}</em>`;
+      else if (KW[lg].has(m[0]) || (lg === 'python' && m[0] === 'self')) out += `<em class="tk">${t}</em>`;
+      else if (/^[A-Z]/.test(m[0])) out += `<em class="tt">${t}</em>`;
+      else if (line[last] === '(') out += `<em class="tf">${t}</em>`;
+      else out += t;
+    }
+    return out + esc(line.slice(last));
+  }
+  function renderCode() {
+    const s = stepsOf(cur)[stepIdx];
+    const pre = $('#code');
+    if (lang === 'pseudo') {
+      const hl = new Set([].concat(s.line || []));
+      pre.className = 'pseudo';
+      pre.innerHTML = (cur.code || []).map((ln, i) => `<span class="${hl.has(i + 1) ? 'hot' : ''}"><i>${i + 1}</i>${esc(ln) || ' '}</span>`).join('');
+    } else {
+      const txt = codeText();
+      pre.className = 'lang-' + lang;
+      pre.innerHTML = txt ? txt.split('\n').map((ln, i) => `<span><i>${i + 1}</i>${highlight(ln, lang) || ' '}</span>`).join('') : '<span class="muted">No code for this lesson yet.</span>';
+    }
   }
 
   function go(d) {
